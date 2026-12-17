@@ -1,0 +1,235 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NVR — Live View</title>
+<style>
+  :root { color-scheme: dark; }
+  html, body { height: 100%; }
+  body { margin: 0; background: #0b0e14; color: #e6e6e6;
+         font-family: system-ui, sans-serif;
+         display: flex; flex-direction: column; }
+  h1 { font-size: 1rem; padding: .75rem 1rem; margin: 0; flex: none; }
+  .grid { flex: 1 1 auto; min-height: 0;
+          display: grid; gap: 8px; padding: 0 8px 8px;
+          grid-template-columns: repeat(4, minmax(0, 1fr));
+          grid-template-rows: repeat(4, minmax(0, 1fr)); }
+  .tile { position: relative; background: #11151f; border-radius: 8px;
+          overflow: hidden; min-width: 0; min-height: 0; cursor: pointer; }
+  video { width: 100%; height: 100%; object-fit: contain; display: block; }
+  .label { position: absolute; top: 8px; left: 8px; padding: 2px 8px;
+           background: rgba(0,0,0,.55); border-radius: 4px; font-size: .8rem; }
+  .status { position: absolute; top: 8px; right: 8px; width: 10px; height: 10px;
+            border-radius: 50%; background: #888; }
+  .status.live { background: #3fb950; }
+  .status.error { background: #f85149; }
+  .viewer { position: fixed; inset: 0; z-index: 10; display: none;
+            background: #000; }
+  .close { position: absolute; top: 8px; right: 28px; width: 24px; height: 24px;
+           border: 0; border-radius: 4px; background: rgba(0,0,0,.55);
+           color: #e6e6e6; font-size: 1rem; line-height: 1; cursor: pointer; }
+</style>
+</head>
+<body>
+<h1>NVR — Live View</h1>
+<div class="grid" id="grid"></div>
+<div class="viewer" id="viewer">
+  <video id="viewer-video" autoplay playsinline muted></video>
+  <span class="label" id="viewer-label"></span>
+  <span class="status" id="viewer-status"></span>
+  <button class="close" id="viewer-close" type="button"
+          aria-label="Close fullscreen view">×</button>
+</div>
+
+<script>
+const GRID_COLS = 4;
+const GRID_ROWS = 4;
+const CAMS = Array.from(
+  { length: GRID_COLS * GRID_ROWS },
+  (_, i) => `cam_${i}`,
+);
+const SUB_SUFFIX = '_sub';
+
+// MediaMTX base URL: same host, port 8889; override with ?base=http://nvr:8889
+const base = new URLSearchParams(location.search).get('base')
+  ?? `${location.protocol}//${location.hostname}:8889`;
+const RETRY_MS = 3000;
+
+const tiles = {};
+for (const cam of CAMS) {
+  const tile = document.createElement('div');
+  tile.className = 'tile';
+  tile.innerHTML = `
+    <video autoplay playsinline muted></video>
+    <span class="label">${cam}</span>
+    <span class="status"></span>`;
+  tile.addEventListener('click', () => openViewer(cam));
+  document.getElementById('grid').appendChild(tile);
+  tiles[cam] = {
+    video: tile.querySelector('video'),
+    status: tile.querySelector('.status'),
+    stream: `${cam}${SUB_SUFFIX}`,
+    pc: null,
+    timer: null,
+    generation: 0,
+  };
+}
+
+const viewer = document.getElementById('viewer');
+const viewerVideo = document.getElementById('viewer-video');
+const viewerLabel = document.getElementById('viewer-label');
+const viewerStatus = document.getElementById('viewer-status');
+const viewerClose = document.getElementById('viewer-close');
+let viewerState = null;
+
+function scheduleReconnect(t) {
+  if (t.timer !== null) return;
+  t.timer = setTimeout(() => {
+    t.timer = null;
+    connect(t);
+  }, RETRY_MS);
+}
+
+function closePeer(t) {
+  if (t.pc) {
+    t.pc.onconnectionstatechange = null;
+    t.pc.ontrack = null;
+    t.pc.close();
+    t.pc = null;
+  }
+  t.video.srcObject = null;
+}
+
+function waitForIce(pc, timeoutMs = 2000) {
+  if (pc.iceGatheringState === 'complete') return Promise.resolve();
+  return new Promise(res => {
+    const done = () => {
+      clearTimeout(timer);
+      pc.removeEventListener('icegatheringstatechange', onState);
+      res();
+    };
+    const onState = () => {
+      if (pc.iceGatheringState === 'complete') done();
+    };
+    const timer = setTimeout(done, timeoutMs);
+    pc.addEventListener('icegatheringstatechange', onState);
+  });
+}
+
+async function connect(t) {
+  if (t.timer !== null) {
+    clearTimeout(t.timer);
+    t.timer = null;
+  }
+  const attempt = ++t.generation;
+  const current = () => attempt === t.generation;
+
+  closePeer(t);
+  t.status.className = 'status';
+
+  const pc = new RTCPeerConnection();
+  t.pc = pc;
+
+  const fail = () => {
+    if (!current()) return;
+    t.generation++;             // invalidate this attempt
+    closePeer(t);
+    t.status.className = 'status error';
+    scheduleReconnect(t);
+  };
+
+  pc.addTransceiver('video', { direction: 'recvonly' });
+  pc.addTransceiver('audio', { direction: 'recvonly' });
+  pc.ontrack = e => {
+    if (current() && e.streams[0]) t.video.srcObject = e.streams[0];
+  };
+  pc.onconnectionstatechange = () => {
+    if (!current()) return;
+    if (pc.connectionState === 'connected') {
+      t.status.className = 'status live';
+    } else if (['failed', 'disconnected', 'closed'].includes(pc.connectionState)) {
+      fail();
+    }
+  };
+
+  try {
+    await pc.setLocalDescription(await pc.createOffer());
+    await waitForIce(pc);
+    if (!current()) return;
+
+    const res = await fetch(`${base}/${t.stream}/whep`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/sdp' },
+      body: pc.localDescription.sdp,
+    });
+    if (!res.ok) throw new Error(`WHEP ${t.stream}: HTTP ${res.status}`);
+    const sdp = await res.text();
+    if (!current()) return;
+    await pc.setRemoteDescription({ type: 'answer', sdp });
+  } catch (err) {
+    if (!current()) return;
+    console.error(err);
+    fail();
+  }
+}
+
+function onFullscreenChange() {
+  if (document.fullscreenElement !== viewer) closeViewer();
+}
+
+function onViewerKeydown(e) {
+  if (e.key === 'Escape') closeViewer();
+}
+
+function closeViewer() {
+  document.removeEventListener('fullscreenchange', onFullscreenChange);
+  document.removeEventListener('keydown', onViewerKeydown);
+  if (viewerState) {
+    viewerState.generation++;
+    if (viewerState.timer !== null) clearTimeout(viewerState.timer);
+    closePeer(viewerState);
+    viewerState = null;
+  }
+  viewer.style.display = 'none';
+  viewerStatus.className = 'status';
+  if (document.fullscreenElement === viewer) {
+    document.exitFullscreen().catch(() => {});
+  }
+}
+
+function openViewer(cam) {
+  closeViewer();
+  viewerLabel.textContent = cam;
+  viewerStatus.className = 'status';
+  viewer.style.display = 'block';
+  viewerState = {
+    video: viewerVideo,
+    status: viewerStatus,
+    stream: cam,               // fullscreen view uses the main stream
+    pc: null,
+    timer: null,
+    generation: 0,
+  };
+  document.addEventListener('fullscreenchange', onFullscreenChange);
+  document.addEventListener('keydown', onViewerKeydown);
+  if (viewer.requestFullscreen) {
+    viewer.requestFullscreen().catch(() => {
+      // Keep the page-filling overlay if native fullscreen is unavailable.
+    });
+  }
+  connect(viewerState);
+}
+
+viewerVideo.addEventListener('click', () => {
+  viewerVideo.muted = !viewerVideo.muted;
+});
+viewerClose.addEventListener('click', e => {
+  e.stopPropagation();
+  closeViewer();
+});
+
+for (const cam of CAMS) connect(tiles[cam]);
+</script>
+</body>
+</html>
