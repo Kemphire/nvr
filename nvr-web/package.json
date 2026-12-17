@@ -20,5 +20,8 @@
     "svelte-check": "^4.8.0",
     "typescript": "~6.0.3",
     "vite": "^8.4.3"
+  },
+  "dependencies": {
+    "@ultralytics/yolo": "^0.0.71"
   }
 }

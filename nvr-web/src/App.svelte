@@ -9,6 +9,15 @@
     onDestroy(() => streams.dispose());
 
     let expanded = $state<number | null>(null);
+    let detectionEnabled = $state<Record<number, boolean>>({});
+
+    function setDetectionEnabled(id: number, enabled: boolean) {
+        if (enabled) {
+            detectionEnabled[id] = true;
+        } else {
+            delete detectionEnabled[id];
+        }
+    }
 </script>
 
 {#if expanded === null}
@@ -24,7 +33,15 @@
 {:else}
     <div class="split">
         <main class="main">
-            <Window id={expanded} quality="high" allowFullscreen />
+            <Window
+                id={expanded}
+                quality="high"
+                allowFullscreen
+                detect={detectionEnabled[expanded] ?? false}
+                onDetectChange={(enabled) => {
+                    if (expanded !== null) setDetectionEnabled(expanded, enabled);
+                }}
+            />
         </main>
         <aside class="sidebar">
             {#each { length: 16 } as _, i (i)}
