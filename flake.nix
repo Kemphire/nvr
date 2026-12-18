@@ -43,6 +43,7 @@
             dejavu_fonts
             intel-media-driver
             mediamtx
+            prometheus
             mpv
             pyrefly
             ruff
@@ -52,6 +53,8 @@
               ps.onnx
               ps.onnxruntime
               ps.onnxslim
+              ps.prometheus-client
+              ps.rich
               ultralytics
             ]))
           ];
