@@ -4,12 +4,23 @@ NVR (Network Video Recorder) generates synthetic CCTV camera feeds from ordinary
 
 **Tech stack:** Python 3.14, asyncio, aiofiles, FFmpeg (libx264/libx265 and VAAPI), RTSP/MediaMTX, Nix, and Svelte 5 + Vite + TypeScript for the web UI.
 
+## Architecture
+
+![NVR architecture](./arch.png)
+
 ## `producer.py`
 
 `producer.py` provides two commands:
 
 - `transform` — convert source videos into CCTV-like clips.
 - `stream` — publish processed clips as looped RTSP streams.
+
+## NVR-WEB
+
+The browser-based NVR frontend lives in [`nvr-web`](./nvr-web/README.md). See
+[`nvr-web/README.md`](./nvr-web/README.md) for run instructions, the UI
+architecture, WHEP stream session handling, YOLO detection overlay, and
+connection pooling details.
 
 ### Transform
 
@@ -115,5 +126,6 @@ Each stream loops its assigned processed video. Stream `i` is published to `<rts
 | `--btrt MBPS` | Required | Positive integer | Bitrate cap for main streams in Mbps. Applied as both target and maximum bitrate, with a 2× buffer. |
 
 Main streams run at 15 fps with a GOP of 30.
+
 
 ## Metrics
