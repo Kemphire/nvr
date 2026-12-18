@@ -47,6 +47,7 @@
             mpv
             pyrefly
             ruff
+            nodejs
 
             (python314.withPackages (ps: [
               ps.aiofiles
