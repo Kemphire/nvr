@@ -1,47 +1,84 @@
-# Svelte + TS + Vite
+# NVR Web
 
-This template should help get you started developing with Svelte and TypeScript in Vite.
+Browser UI for viewing a 16-camera NVR grid over WebRTC (WHEP from MediaMTX), with optional YOLO object detection overlaid on the expanded camera view.
 
-## Recommended IDE Setup
+## Run instructions
 
-[VS Code](https://code.visualstudio.com/) + [Svelte](https://marketplace.visualstudio.com/items?itemName=svelte.svelte-vscode).
+### Prerequisites
 
-## Need an official Svelte framework?
+- Node.js and npm.
+- A MediaMTX server reachable at `http://localhost:8889` (configured as `MEDIAMTX_BASE_URL` in `src/lib/streams.svelte.ts`).
+- Camera streams published in MediaMTX using these paths for camera IDs `0`–`15`:
+  - `cam_<id>` — high quality, used for the expanded view.
+  - `cam_<id>_sub` — low quality, used for the grid and sidebar thumbnails.
+- The YOLO ONNX model is included at `public/models/yolo26n.onnx` and served from `/models/yolo26n.onnx`.
 
-Check out [SvelteKit](https://github.com/sveltejs/kit#readme), which is also powered by Vite. Deploy anywhere with its serverless-first approach and adapt to various platforms, with out of the box support for TypeScript, SCSS, and Less, and easily-added support for mdsvex, GraphQL, PostCSS, Tailwind CSS, and more.
+### Commands
 
-## Technical considerations
-
-**Why use this over SvelteKit?**
-
-- It brings its own routing solution which might not be preferable for some users.
-- It is first and foremost a framework that just happens to use Vite under the hood, not a Vite app.
-
-This template contains as little as possible to get started with Vite + TypeScript + Svelte, while taking into account the developer experience with regards to HMR and intellisense. It demonstrates capabilities on par with the other `create-vite` templates and is a good starting point for beginners dipping their toes into a Vite + Svelte project.
-
-Should you later need the extended capabilities and extensibility provided by SvelteKit, the template has been structured similarly to SvelteKit so that it is easy to migrate.
-
-**Why `global.d.ts` instead of `compilerOptions.types` inside `jsconfig.json` or `tsconfig.json`?**
-
-Setting `compilerOptions.types` shuts out all other types not explicitly listed in the configuration. Using triple-slash references keeps the default TypeScript setting of accepting type information from the entire workspace, while also adding `svelte` and `vite/client` type information.
-
-**Why include `.vscode/extensions.json`?**
-
-Other templates indirectly recommend extensions via the README, but this file allows VS Code to prompt the user to install the recommended extension upon opening the project.
-
-**Why enable `allowJs` in the TS template?**
-
-While `allowJs: false` would indeed prevent the use of `.js` files in the project, it does not prevent the use of JavaScript syntax in `.svelte` files. In addition, it would force `checkJs: false`, bringing the worst of both worlds: not being able to guarantee the entire codebase is TypeScript, and also having worse typechecking for the existing JavaScript. In addition, there are valid use cases in which a mixed codebase may be relevant.
-
-**Why is HMR not preserving my local component state?**
-
-HMR state preservation comes with a number of gotchas! It has been disabled by default in both `svelte-hmr` and `@sveltejs/vite-plugin-svelte` due to its often surprising behavior. You can read the details [here](https://github.com/rixo/svelte-hmr#svelte-hmr).
-
-If you have state that's important to retain within a component, consider creating an external store which would not be replaced by HMR.
-
-```ts
-// store.ts
-// An extremely simple external store
-import { writable } from 'svelte/store'
-export default writable(0)
+```sh
+npm install
+npm run dev
 ```
+
+Open the URL Vite prints (usually `http://localhost:5173`).
+
+### Using the app
+
+- The initial view is a 4×4 grid of all 16 cameras at low quality.
+- Click a window to expand it. The expanded view uses the high-quality stream, with the other 15 cameras in a sidebar.
+- Click a sidebar window to switch which camera is expanded, or press `Escape` to return to the grid.
+- The expanded view has a YOLO toggle; detection runs only for that expanded camera and draws boxes on an overlay canvas.
+
+## Architecture
+
+The app is a Svelte 5 + Vite single-page application. The important pieces are:
+
+| File | Responsibility |
+| --- | --- |
+| `src/App.svelte` | Creates the app-level `StreamManager`, provides it via context, and disposes it on unmount. Owns layout state (`expanded`) and detection toggle state. Renders either the 4×4 grid or the expanded + sidebar split view. |
+| `src/lib/streams-context.ts` | Svelte context carrying the `StreamManager` instance to `Window` components. |
+| `src/lib/streams.svelte.ts` | `StreamSession` (one WHEP connection) and `StreamManager` (the connection pool). |
+| `src/lib/Window.svelte` | Renders one camera tile: `<video>`, optional detection overlay `<canvas>`, lease acquisition, stream binding, detection effect, fullscreen/toggle controls. |
+| `src/lib/detection/model.ts` | Loads the shared YOLO model once and converts raw results into normalized detections. |
+| `src/lib/detection/controller.ts` | Frame scheduling and inference loop for one video/overlay pair. |
+| `src/lib/detection/overlay.ts` | Clears/draws detection boxes and labels on the overlay canvas, accounting for `object-fit: contain` letterboxing. |
+
+Data flow for a tile:
+
+1. `Window.svelte` looks up a stable `StreamSession` by `(id, quality)` and acquires a consumer lease in an effect.
+2. The session exposes a reactive `stream` (`MediaStream | null`) and `status`.
+3. An attachment binds `session.stream` to the `<video>` element's `srcObject` and calls `play()` when present. On cleanup it sets `srcObject = null`.
+4. The optional detection effect starts a `DetectionController` against that video and overlay canvas when detection is enabled and a stream exists.
+
+### WHEP stream sessions
+
+Each camera/quality pair maps to one MediaMTX stream:
+
+- `low` → `cam_<id>_sub`
+- `high` → `cam_<id>`
+
+`StreamSession` creates a video-only `RTCPeerConnection` with one `recvonly` video transceiver, creates an offer, waits for ICE gathering (bounded by `ICE_GATHER_TIMEOUT_MS = 2000`), and `POST`s the local SDP to `${baseUrl}/${streamName}/whep`. It saves the WHEP `Location` header as the session URL, applies the SDP answer, and exposes the incoming video track's `MediaStream`. Connection failures/disconnects retry after `RETRY_MS = 3000`. `stop()` closes the peer connection, clears handlers, and sends `DELETE` to the WHEP session URL.
+
+## YOLO overlay on the existing stream
+
+Detection is just a layer drawn on top of the video — the video itself keeps playing unchanged.
+
+```mermaid
+flowchart LR
+    MT[Camera stream from MediaMTX] --> Video[Video window]
+    Video --> Screen[Video you see]
+    Video -. occasional frames .-> YOLO[YOLO26 looks for objects]
+    YOLO --> Boxes[Boxes and labels]
+    Boxes --> Overlay[Transparent layer on top]
+    Overlay --> Screen
+```
+
+- The video window plays the camera stream normally.
+- When YOLO is on for the expanded camera, it occasionally looks at what’s on screen, draws boxes and labels around objects it recognizes, and shows them on a see-through layer over the video.
+- Turning YOLO off, or leaving the expanded view, clears the boxes and stops checking frames. If YOLO was already in the middle of recognizing objects, that result is ignored.
+- YOLO stays ready in memory so turning it back on is quicker, but nothing is checked while it’s off.
+- The on/off setting is remembered per camera. Leaving expanded view stops detection immediately; reopening that camera starts it again if you left it on.
+
+## Connection pooling
+
+We pool WHEP sessions to save unecessary round trips to media server, so re-rendering of video frames will not close old session and re-estabishes new session, instead it will use the existing session, which makes the all thing feel alot more snappier

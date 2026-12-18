@@ -16,6 +16,25 @@
       system:
       let
         pkgs = import nixpkgs { inherit system; };
+        ultralytics = pkgs.python314Packages.ultralytics.overridePythonAttrs (old: rec {
+          version = "8.4.80";
+
+          src = pkgs.fetchPypi {
+            pname = "ultralytics";
+            inherit version;
+            hash = "sha256-2d1CXCEvoaUagzeZkwVK4vpYBiaOxIkUEvEAoVlBmzQ=";
+          };
+
+          dependencies = old.dependencies ++ [
+            pkgs.python314Packages.nvidia-ml-py
+          ];
+
+          meta = old.meta // {
+            changelog = "https://github.com/ultralytics/ultralytics/releases/tag/v${version}";
+          };
+
+          doCheck = false;
+        });
       in
       {
         devShells.default = pkgs.mkShell {
@@ -33,7 +52,7 @@
               ps.onnx
               ps.onnxruntime
               ps.onnxslim
-              ps.ultralytics
+              ultralytics
             ]))
           ];
 
