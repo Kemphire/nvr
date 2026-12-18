@@ -44,7 +44,7 @@ Publish processed videos as looped RTSP streams. An RTSP server such as MediaMTX
 ```text
 $ python producer.py stream --help
 usage: producer.py stream [-h] [--num-stream NUM_STREAM] [--rtsp-address RTSP_ADDRESS]
-                          [--assets-dir ASSETS_DIR] [--codec {h264,h265}] [--hwaccel {none,vaapi}]
+                          [--assets-dir ASSETS_DIR] [--codec {h264,h265}] [--hwaccel {none,vaapi,threads-1}]
                           [--burn-ts] [--with-sub] --btrt MBPS
 
 options:
@@ -109,7 +109,7 @@ Each stream loops its assigned processed video. Stream `i` is published to `<rts
 | `--rtsp-address` | `rtsp://localhost:8554` | Any base RTSP URL | Base URL for published streams. Stream `i` goes to `<address>/cam_i`. |
 | `--assets-dir` | `./processed` | Existing directory | Directory containing the processed videos. Videos are cycled across the requested streams. |
 | `--codec` | `h264` | `h264`, `h265` | Video codec for main streams. Substreams are always H.264. |
-| `--hwaccel` | `none` | `none`, `vaapi` | Encoding backend. `none` uses `libx264`/`libx265`; `vaapi` uses `h264_vaapi`/`hevc_vaapi` and requires a VAAPI device. |
+| `--hwaccel` | `none` | `none`, `vaapi`, `threads-1` | Encoding backend. `none` uses `libx264`/`libx265`; `threads-1` is the software path with decoder, encoder, filter, and x265 pools capped to 1 thread; `vaapi` uses `h264_vaapi`/`hevc_vaapi` and requires a VAAPI device. |
 | `--burn-ts` | Off | Flag | Burns the live wall-clock timestamp into the top-right corner of each main stream. |
 | `--with-sub` | Off | Flag | Publishes an additional low-resolution H.264 substream to `<url>_sub`: max edge 480 px, 5 fps, GOP 10, 300 kbps. |
 | `--btrt MBPS` | Required | Positive integer | Bitrate cap for main streams in Mbps. Applied as both target and maximum bitrate, with a 2× buffer. |

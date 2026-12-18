@@ -144,7 +144,8 @@ class StreamHandler:
         self._rtsp_address = rtsp_address
         self._stream_suffix = stream_suffix
         self._codec = codec
-        self._hwaccel = hwaccel
+        self.num_threads: int | None = 1 if hwaccel == "threads-1" else None
+        self._hwaccel = "none" if self.num_threads is not None else hwaccel
         self._burn_ts = burn_ts
         self._with_sub = with_sub
         self._bitrate_mbps = bitrate_mbps
@@ -171,9 +172,16 @@ class StreamHandler:
             args += ["-c:v", encoder, "-preset", "veryfast"]
             if sub:
                 args += ["-tune", "zerolatency", "-threads", "1"]
+            elif self.num_threads is not None:
+                args += ["-threads", str(self.num_threads)]
             if codec == "h264":
                 # Browsers are not good in handling default=high streams
                 args += ["-profile:v", "baseline"]
+            elif self.num_threads is not None:
+                args += [
+                    "-x265-params",
+                    f"pools={self.num_threads}:frame-threads={self.num_threads}",
+                ]
 
         rate = f"{bitrate_kbps}k"
         args += [
@@ -237,6 +245,17 @@ class StreamHandler:
                 "va",
                 "-hwaccel_output_format",
                 "vaapi",
+            ]
+        elif self.num_threads is not None:
+            hw_args = ["-threads", str(self.num_threads)]
+
+        filter_args: list[str] = []
+        if not is_vaapi and self.num_threads is not None:
+            filter_args = [
+                "-filter_threads",
+                str(self.num_threads),
+                "-filter_complex_threads",
+                str(self.num_threads),
             ]
 
         main_args = self._codec_args(
@@ -302,6 +321,7 @@ class StreamHandler:
                 "ffmpeg",
                 "-hide_banner",
                 "-nostdin",
+                *filter_args,
                 "-re",
                 "-stream_loop",
                 "-1",
@@ -431,9 +451,12 @@ def parse_args(argv: list[str] | None = None) -> argparse.Namespace:
     )
     stream_subparser.add_argument(
         "--hwaccel",
-        choices=("none", "vaapi"),
+        choices=("none", "vaapi", "threads-1"),
         default="none",
-        help="hardware encoding backend: none (default) or vaapi",
+        help=(
+            "encoding backend: none (default), vaapi, or threads-1 "
+            "(software encoding with 1 thread per worker)"
+        ),
     )
     stream_subparser.add_argument(
         "--burn-ts",
